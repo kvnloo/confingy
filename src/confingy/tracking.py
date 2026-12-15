@@ -1210,14 +1210,17 @@ def _track_existing_instance(instance: Any) -> Any:
 # `track(SomeClass)(...)` once per object they build; a new subclass for each call
 # makes every per-class cache keyed on it (the validation model, the class hash)
 # miss. Both sides are weak, so a class defined in a function can still be freed.
-_TRACKED_SUBCLASSES: "weakref.WeakKeyDictionary[type, dict[bool, weakref.ref[type]]]" = weakref.WeakKeyDictionary()
+# Each entry remembers the `__init__` it wraps: a class whose `__init__` was
+# replaced since (a test's monkeypatch) gets a new subclass that wraps the new one.
+_TRACKED_SUBCLASSES: "weakref.WeakKeyDictionary[type, dict[bool, tuple[object, weakref.ref[type]]]]" = weakref.WeakKeyDictionary()
 
 
 def _add_tracking_to_class(cls: type[Any], _validate: bool = True) -> type[Any]:
     """Add tracking to a class's __init__ method.
 
     Returns the same tracked subclass for repeated calls with the same class and
-    `_validate`, as long as that subclass is still alive.
+    `_validate`, as long as that subclass is still alive and the class's
+    `__init__` has not been replaced.
 
     Args:
         cls: The class to add tracking to.
@@ -1227,11 +1230,12 @@ def _add_tracking_to_class(cls: type[Any], _validate: bool = True) -> type[Any]:
         per_class = _TRACKED_SUBCLASSES.setdefault(cls, {})
     except TypeError:  # Not weak-referenceable
         return _make_tracked_subclass(cls, _validate)
-    tracked_ref = per_class.get(_validate)
-    tracked = tracked_ref() if tracked_ref is not None else None
+    init = cls.__init__
+    cached = per_class.get(_validate)
+    tracked = cached[1]() if cached is not None and cached[0] is init else None
     if tracked is None:
         tracked = _make_tracked_subclass(cls, _validate)
-        per_class[_validate] = weakref.ref(tracked)
+        per_class[_validate] = (init, weakref.ref(tracked))
     return tracked
 
 

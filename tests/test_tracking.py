@@ -3589,3 +3589,16 @@ class TestTrackedSubclassReuse:
         gc.collect()
 
         assert ref() is None
+
+    def test_a_replaced_init_gets_a_new_subclass(self):
+        class Plain:
+            def __init__(self, value: int):
+                self.value = value
+
+        assert track(Plain)(value=1).value == 1
+
+        def scaled_init(self, value: int) -> None:
+            self.value = value * 100
+
+        Plain.__init__ = scaled_init  # type: ignore[method-assign]
+        assert track(Plain)(value=1).value == 100
