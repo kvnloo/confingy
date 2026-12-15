@@ -3549,3 +3549,43 @@ class TestParametersShadowingLazyAttributes:
                     pass
 
             Fine.lazy(size=2)
+
+
+class TestTrackedSubclassReuse:
+    """track(cls) returns one tracked subclass per class, so per-class caches hit."""
+
+    def test_repeated_track_and_update_reuse_their_validation_models(self):
+        from confingy import tracking
+
+        class Plain:
+            def __init__(self, value: int):
+                self.value = value
+
+        first = track(Plain)
+        assert track(Plain) is first
+        assert track(Plain, _validate=False) is not first
+
+        def build(value: int) -> int:
+            return update(track(Plain)(value=value))(value=value + 1).value
+
+        assert build(0) == 1
+        num_models = len(tracking._VALIDATION_MODEL_CACHE)
+        assert [build(value) for value in range(1, 5)] == [2, 3, 4, 5]
+        assert len(tracking._VALIDATION_MODEL_CACHE) == num_models
+
+    def test_reused_subclass_does_not_keep_the_class_alive(self):
+        import gc
+        import weakref
+
+        class Plain:
+            def __init__(self, value: int):
+                self.value = value
+
+        track(Plain)(value=1)
+        assert track(Plain) is track(Plain)
+
+        ref = weakref.ref(Plain)
+        del Plain
+        gc.collect()
+
+        assert ref() is None

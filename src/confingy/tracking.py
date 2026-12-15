@@ -1206,13 +1206,37 @@ def _track_existing_instance(instance: Any) -> Any:
     return _add_tracking_to_instance(instance)
 
 
+# The tracked subclass made for each class and `_validate` setting. Configs call
+# `track(SomeClass)(...)` once per object they build; a new subclass for each call
+# makes every per-class cache keyed on it (the validation model, the class hash)
+# miss. Both sides are weak, so a class defined in a function can still be freed.
+_TRACKED_SUBCLASSES: "weakref.WeakKeyDictionary[type, dict[bool, weakref.ref[type]]]" = weakref.WeakKeyDictionary()
+
+
 def _add_tracking_to_class(cls: type[Any], _validate: bool = True) -> type[Any]:
     """Add tracking to a class's __init__ method.
+
+    Returns the same tracked subclass for repeated calls with the same class and
+    `_validate`, as long as that subclass is still alive.
 
     Args:
         cls: The class to add tracking to.
         _validate: Whether to validate constructor arguments with pydantic.
     """
+    try:
+        per_class = _TRACKED_SUBCLASSES.setdefault(cls, {})
+    except TypeError:  # Not weak-referenceable
+        return _make_tracked_subclass(cls, _validate)
+    tracked_ref = per_class.get(_validate)
+    tracked = tracked_ref() if tracked_ref is not None else None
+    if tracked is None:
+        tracked = _make_tracked_subclass(cls, _validate)
+        per_class[_validate] = weakref.ref(tracked)
+    return tracked
+
+
+def _make_tracked_subclass(cls: type[Any], _validate: bool) -> type[Any]:
+    """Build the tracked subclass of `cls` (or return `cls` if already tracked)."""
     # Check if this specific class (not inherited) already has a lazy attribute
     # Use __dict__ to check only the class's own attributes
     if "lazy" in cls.__dict__:
